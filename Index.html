@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>HealthScore Pro | Sensor Tracker</title>
+    <style>
+        :root {
+            --primary: #2ecc71;
+            --accent: #3498db;
+            --danger: #e74c3c;
+            --bg: #121212;
+            --card: #1e1e1e;
+            --text: #ffffff;
+        }
+
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 450px;
+            background: var(--card);
+            border-radius: 24px;
+            padding: 25px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border: 1px solid #333;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            background: #333;
+        }
+
+        .status-active { color: var(--primary); border: 1px solid var(--primary); }
+        .status-inactive { color: var(--danger); border: 1px solid var(--danger); }
+
+        h1 { margin: 0 0 10px; font-size: 24px; text-align: center; }
+
+        .stat-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin: 20px 0;
+        }
+
+        .stat-card {
+            background: #252525;
+            padding: 15px;
+            border-radius: 16px;
+            text-align: center;
+        }
+
+        .stat-card label { font-size: 12px; color: #888; display: block; margin-bottom: 5px; }
+        .stat-card span { font-size: 22px; font-weight: 700; color: var(--accent); }
+
+        .sensor-readout {
+            background: #000;
+            padding: 15px;
+            border-radius: 12px;
+            font-family: monospace;
+            font-size: 13px;
+            margin: 15px 0;
+            color: #0f0;
+        }
+
+        button {
+            width: 100%;
+            padding: 16px;
+            border-radius: 12px;
+            border: none;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.3s;
+            margin-bottom: 10px;
+        }
+
+        .btn-primary { background: var(--primary); color: #000; }
+        .btn-stop { background: var(--danger); color: white; display: none; }
+
+        #report {
+            margin-top: 20px;
+            padding: 20px;
+            background: #252525;
+            border-radius: 16px;
+            border-left: 4px solid var(--primary);
+            display: none;
+        }
+
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div id="status" class="status-badge status-inactive">Sensors: OFF</div>
+    <h1>Exercise Tracker</h1>
+
+    <select id="workoutType" style="width:100%; padding:10px; border-radius:8px; background:#333; color:white; border:none; margin-bottom:15px;">
+        <option value="Running">Running in Place</option>
+        <option value="Squats">Squats</option>
+        <option value="Jumping">Jumping Jacks</option>
+    </select>
+    
+    <button id="startBtn" class="btn-primary" onclick="initSensors()">Activate & Start</button>
+    <button id="stopBtn" class="btn-stop" onclick="stopWorkout()">Stop Workout</button>
+
+    <div class="stat-grid">
+        <div class="stat-card">
+            <label>TIME</label>
+            <span id="time">00:00</span>
+        </div>
+        <div class="stat-card">
+            <label>INTENSITY</label>
+            <span id="score">0</span>
+        </div>
+    </div>
+
+    <div class="sensor-readout">
+        α (Alpha): <span id="valA">0</span><br>
+        β (Beta): <span id="valB">0</span><br>
+        γ (Gamma): <span id="valG">0</span>
+    </div>
+
+    <div id="report">
+        <h3 style="margin-top:0">Workout Summary</h3>
+        <p>Exercise: <b id="repEx">-</b></p>
+        <p>Duration: <b id="repTime">-</b></p>
+        <p>Calories Burnt: <b id="repCal">-</b> kcal</p>
+        <p>Final Score: <b id="repScore">-</b></p>
+    </div>
+</div>
+
+<script>
+    let isRunning = false;
+    let seconds = 0;
+    let score = 0;
+    let timerInterval;
+    
+    let lastA = 0, lastB = 0, lastG = 0;
+
+    async function initSensors() {
+        // Check for HTTPS
+        if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+            alert("Sensors require a secure HTTPS connection.");
+            return;
+        }
+
+        // Feature detection & iOS Permission request
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            try {
+                const permission = await DeviceOrientationEvent.requestPermission();
+                if (permission === 'granted') {
+                    startWorkout();
+                } else {
+                    alert("Permission denied. Sensors cannot track movement.");
+                }
+            } catch (err) {
+                alert("Error requesting permission: " + err);
+            }
+        } else {
+            // Android or older iOS
+            startWorkout();
+        }
+    }
+
+    function startWorkout() {
+        isRunning = true;
+        seconds = 0;
+        score = 0;
+        
+        // UI Updates
+        document.getElementById('startBtn').style.display = 'none';
+        document.getElementById('stopBtn').style.display = 'block';
+        document.getElementById('report').style.display = 'none';
+        document.getElementById('status').innerText = "Sensors: ACTIVE";
+        document.getElementById('status').className = "status-badge status-active";
+
+        // Start Timer
+        timerInterval = setInterval(() => {
+            seconds++;
+            let mins = Math.floor(seconds / 60);
+            let secs = seconds % 60;
+            document.getElementById('time').innerText = 
+                `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        }, 1000);
+
+        // Listen for movement
+        window.addEventListener('deviceorientation', handleMotion, true);
+    }
+
+    function handleMotion(event) {
+        if (!isRunning) return;
+
+        let a = event.alpha || 0;
+        let b = event.beta || 0;
+        let g = event.gamma || 0;
+
+        document.getElementById('valA').innerText = a.toFixed(1);
+        document.getElementById('valB').innerText = b.toFixed(1);
+        document.getElementById('valG').innerText = g.toFixed(1);
+
+        // Calculate 'Delta' (Change in movement)
+        let movement = Math.abs(a - lastA) + Math.abs(b - lastB) + Math.abs(g - lastG);
+        
+        // Sensitivity threshold: if movement is significant, increase score
+        if (movement > 10) {
+            score += Math.floor(movement / 10);
+            document.getElementById('score').innerText = score;
+        }
+
+        lastA = a;
+        lastB = b;
+        lastG = g;
+    }
+
+    function stopWorkout() {
+        isRunning = false;
+        clearInterval(timerInterval);
+        window.removeEventListener('deviceorientation', handleMotion);
+
+        // UI Reset
+        document.getElementById('startBtn').style.display = 'block';
+        document.getElementById('stopBtn').style.display = 'none';
+        document.getElementById('status').innerText = "Sensors: OFF";
+        document.getElementById('status').className = "status-badge status-inactive";
+
+        showReport();
+    }
+
+    function showReport() {
+        const type = document.getElementById('workoutType').value;
+        const calories = (score * 0.12) + (seconds * 0.08); // Simple math for calories
+
+        document.getElementById('repEx').innerText = type;
+        document.getElementById('repTime').innerText = document.getElementById('time').innerText;
+        document.getElementById('repScore').innerText = score;
+        document.getElementById('repCal').innerText = calories.toFixed(2);
+        
+        document.getElementById('report').style.display = 'block';
+    }
+</script>
+</body>
+</html>
